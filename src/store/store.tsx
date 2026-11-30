@@ -22,6 +22,7 @@ import type {
   ReminderItem,
   SessionProgress,
   Targets,
+  Program,
 } from '../types'
 import { dateKey, isYesterday } from '../lib/date'
 import { XP } from '../lib/gamification'
@@ -182,8 +183,44 @@ function emptySession(date: string, dayId: string): SessionProgress {
 
 /** Costruisce i pasti vuoti di una giornata dalla struttura predefinita. */
 function mealsFromDefault(md: AppState['mealDefault']): Meal[] {
-  const base = md && md.length ? md : mealTemplate().map((m) => ({ id: m.id, nome: m.nome }))
-  return base.map((s) => ({ id: s.id, nome: s.nome, emoji: '', items: [], spuntato: false }))
+  const base: AppState['mealDefault'] = md && md.length ? md : mealTemplate().map((m) => ({ id: m.id, nome: m.nome }))
+  return base.map((s) => ({
+    id: s.id,
+    nome: s.nome,
+    emoji: '',
+    items: Array.isArray(s.items) ? s.items.map((it) => ({ ...it })) : [],
+    spuntato: false,
+  }))
+}
+
+// ===== Import menu preimpostato =====
+export interface MenuFood {
+  nome: string
+  grammi: number
+  unita?: 'g' | 'ml'
+  kcal100: number
+  p100: number
+  c100: number
+  g100: number
+  categoria?: string
+}
+export interface MenuImport {
+  nome?: string
+  target?: Targets
+  pasti: { nome: string; slot?: string; alimenti: MenuFood[] }[]
+}
+
+// Nomi equivalenti dei pasti (italiano / inglese)
+const MEAL_ALIAS: Record<string, string> = {
+  colazione: 'breakfast',
+  pranzo: 'lunch',
+  cena: 'dinner',
+  spuntino: 'snack',
+  merenda: 'snack',
+}
+const mealKey = (n: string) => {
+  const k = n.trim().toLowerCase()
+  return MEAL_ALIAS[k] ?? k
 }
 
 interface StoreCtx {
@@ -230,6 +267,9 @@ interface StoreCtx {
   deleteMealPreset: (id: string) => void
   applyPreset: (date: string, mealId: string, presetId: string) => void
   updateMealDefault: (fn: (list: AppState['mealDefault']) => AppState['mealDefault']) => void
+  /** Menu preimpostato: crea gli alimenti mancanti, riempie i pasti tipo, salva i pasti e (se c'è) il target. */
+  importMenu: (m: MenuImport, applyTo?: string) => void
+  setProgram: (p: Program | undefined) => void
   copyDay: (fromDate: string, toDate: string) => void
   // peso
   setWeight: (date: string, kg: number) => void
@@ -606,6 +646,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const mutateDay = (s: AppState, date: string, fn: (m: Meal[]) => Meal[]): Meal[] =>
     fn(s.diario[date] ? s.diario[date] : mealsFromDefault(s.mealDefault))
 
+  const importMenu = useCallback((m: MenuImport, applyTo?: string) => {
+    setState((s) => {
+      const foods = s.foods.slice()
+      const byName = new Map(foods.map((f) => [f.nome.trim().toLowerCase(), f]))
+      // Riusa un alimento con lo stesso nome solo se ha (quasi) le stesse kcal:
+      // gli alimenti esistenti non si modificano mai, altrimenti cambierebbero
+      // le calorie dei giorni passati.
+      const foodId = (a: MenuFood): string => {
+        const nome = a.nome.trim()
+        const ex = byName.get(nome.toLowerCase())
+        const kcalOf = (f: Food) => f.k100 ?? f.p100 * 4 + f.c100 * 4 + f.g100 * 9
+        if (ex && Math.abs(kcalOf(ex) - a.kcal100) <= Math.max(5, a.kcal100 * 0.12)) return ex.id
+        const finale = ex ? `${nome} (menu)` : nome
+        const again = byName.get(finale.toLowerCase())
+        if (again) return again.id
+        const f: Food = {
+          id: uid(),
+          nome: finale,
+          p100: a.p100,
+          c100: a.c100,
+          g100: a.g100,
+          k100: a.kcal100,
+          categoria: a.categoria ?? 'Other',
+          unita: a.unita ?? 'g',
+          qualita: 2,
+        }
+        foods.push(f)
+        byName.set(finale.toLowerCase(), f)
+        return f.id
+      }
+      const mealDefault: AppState['mealDefault'] = (
+        s.mealDefault.length ? s.mealDefault : mealTemplate().map((t) => ({ id: t.id, nome: t.nome }))
+      ).map((x) => ({ ...x }))
+      const mealPresets = s.mealPresets.slice()
+      for (const p of m.pasti) {
+        const items = p.alimenti.map((a) => ({ foodId: foodId(a), grammi: a.grammi }))
+        const slotName = p.slot ?? p.nome
+        const i = mealDefault.findIndex((x) => mealKey(x.nome) === mealKey(slotName))
+        if (i >= 0) mealDefault[i] = { ...mealDefault[i], items }
+        else mealDefault.push({ id: uid(), nome: slotName, items })
+        // anche come "pasto salvato", per aggiungerlo a mano in un tocco
+        const pi = mealPresets.findIndex((x) => x.nome.trim().toLowerCase() === p.nome.trim().toLowerCase())
+        const preset = { id: pi >= 0 ? mealPresets[pi].id : uid(), nome: p.nome, items: items.map((it) => ({ ...it })) }
+        if (pi >= 0) mealPresets[pi] = preset
+        else mealPresets.push(preset)
+      }
+      let ns: AppState = { ...s, foods, mealDefault, mealPresets }
+      if (m.target) ns = { ...ns, settings: { ...ns.settings, targets: m.target } }
+      if (applyTo) ns = { ...ns, diario: { ...ns.diario, [applyTo]: mealsFromDefault(mealDefault) } }
+      return ns
+    })
+  }, [])
+
+  const setProgram = useCallback((p: Program | undefined) => {
+    setState((s) => {
+      const settings = { ...s.settings }
+      if (p) settings.programma = p
+      else delete settings.programma
+      return { ...s, settings }
+    })
+  }, [])
+
   const updateMealDefault = useCallback((fn: (list: AppState['mealDefault']) => AppState['mealDefault']) => {
     setState((s) => ({ ...s, mealDefault: fn(s.mealDefault) }))
   }, [])
@@ -975,6 +1077,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteMealPreset,
       applyPreset,
       updateMealDefault,
+      importMenu,
+      setProgram,
       copyDay,
       setWeight,
       updateExecutionPlan,
@@ -1032,6 +1136,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteMealPreset,
       applyPreset,
       updateMealDefault,
+      importMenu,
+      setProgram,
       copyDay,
       setWeight,
       updateExecutionPlan,

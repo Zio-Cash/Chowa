@@ -43,6 +43,17 @@ export interface Settings {
   goals: DailyGoals
   /** Data dell'ultimo aggiustamento "calorie adattive" applicato (YYYY-MM-DD). */
   adattivoIl?: string
+  /** Percorso a check periodici (es. 12 settimane, check ogni 2). */
+  programma?: Program
+}
+
+export interface Program {
+  nome: string
+  /** giorno della baseline (YYYY-MM-DD) */
+  inizio: string
+  settimane: number
+  /** un check ogni N settimane */
+  ogni: number
 }
 
 // ===== Alimenti =====
@@ -83,6 +94,8 @@ export type Diario = Record<string, Meal[]> // chiave: YYYY-MM-DD
 export interface MealSlot {
   id: string
   nome: string
+  /** menu preimpostato: alimenti già messi nel pasto (non spuntati) */
+  items?: MealItem[]
 }
 
 // Pasto preimpostato ("mix"): un insieme di alimenti già assemblato.

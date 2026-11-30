@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { useStore } from '../store/store'
+import { useStore, type MenuImport } from '../store/store'
 import { addDays, dateKey, formatLong, mondayOf, parseKey } from '../lib/date'
 import { dayMacros, foodKcal100, itemMacros, mealMacros } from '../lib/nutrition'
 import type { Food, FoodUnit, MealItem } from '../types'
@@ -490,7 +490,7 @@ function MealActionsSheet({
   }
   const items = [
     { icon: <Icon.plus size={18} />, label: 'Add a meal', run: act(onAddMeal) },
-    { icon: <Icon.edit size={18} />, label: 'Edit daily meals', run: act(onStruct) },
+    { icon: <Icon.edit size={18} />, label: 'Daily meals & preset menu', run: act(onStruct) },
     { icon: <Icon.db size={18} />, label: 'Food database', run: act(onDB) },
     { icon: <Icon.cart size={18} />, label: 'Shopping list', run: act(onShop) },
   ]
@@ -539,9 +539,88 @@ function MacroTile({
 }
 
 // ===== Struttura pasti (predefinito per ogni giorno) =====
+/** Legge e controlla il JSON di un menu. null se non valido. */
+function parseMenu(text: string): MenuImport | null {
+  let m: MenuImport
+  try {
+    m = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0
+  if (!m || !Array.isArray(m.pasti) || m.pasti.length === 0) return null
+  const ok = m.pasti.every(
+    (p) =>
+      p &&
+      typeof p.nome === 'string' &&
+      p.nome.trim() &&
+      Array.isArray(p.alimenti) &&
+      p.alimenti.every(
+        (a) => a && typeof a.nome === 'string' && a.nome.trim() && n(a.grammi) && a.grammi > 0 &&
+          n(a.kcal100) && n(a.p100) && n(a.c100) && n(a.g100),
+      ),
+  )
+  if (!ok) return null
+  if (m.target) {
+    const t = m.target
+    if (!(n(t.kcal) && t.kcal > 0 && n(t.proteine) && n(t.carboidrati) && n(t.grassi))) return null
+  }
+  return m
+}
+
 function MealStructureSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { state, updateMealDefault } = useStore()
+  const { state, updateMealDefault, importMenu } = useStore()
   const list = state.mealDefault
+  const [importing, setImporting] = useState(false)
+  const [text, setText] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const hasMenu = list.some((s) => s.items?.length)
+  const slotKcal = (items: MealItem[]) => Math.round(items.reduce((a, it) => a + itemMacros(it, state.foods).kcal, 0))
+
+  const doImport = () => {
+    const m = parseMenu(text.trim())
+    if (!m) {
+      alert('Invalid menu: make sure you pasted all of it.')
+      return
+    }
+    // oggi si riempie solo se è ancora vuoto (niente alimenti né spunte)
+    const oggi = dateKey()
+    const day = state.diario[oggi]
+    const free = !day || day.every((x) => x.items.length === 0 && !x.spuntato)
+    importMenu(m, free ? oggi : undefined)
+    setImporting(false)
+    setText('')
+    setMsg(
+      `Menu imported${m.target ? ' and targets updated' : ''}. ` +
+        (free ? 'Today is already filled in.' : 'Today already had food, so it was left as is.'),
+    )
+  }
+
+  const clearMenu = () => {
+    if (!confirm('Remove the preset menu? Days you already logged stay as they are.')) return
+    updateMealDefault((l) => l.map((x) => ({ id: x.id, nome: x.nome })))
+    setMsg(null)
+  }
+
+  if (importing)
+    return (
+      <Sheet open={open} onClose={() => setImporting(false)} title="Import menu">
+        <p className="mb-3 text-sm leading-relaxed text-muted">
+          Paste a menu in JSON format. Missing foods are added to your database, every new day starts with
+          these meals (unticked) and each one is also saved in “Saved meals”.
+        </p>
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={10}
+          placeholder='{"nome":"My menu","pasti":[…]}'
+          className="w-full resize-none rounded-2xl bg-surface2 px-4 py-3 font-mono text-xs leading-relaxed outline-none ring-1 ring-black/[0.05] focus:ring-teal/30"
+        />
+        <Button className="mt-3 w-full" onClick={doImport} disabled={!text.trim()}>
+          Import
+        </Button>
+      </Sheet>
+    )
 
   const rename = (id: string, nome: string) =>
     updateMealDefault((l) => l.map((s) => (s.id === id ? { ...s, nome } : s)))
@@ -571,7 +650,7 @@ function MealStructureSheet({ open, onClose }: { open: boolean; onClose: () => v
                 onClick={() => move(s.id, -1)}
                 disabled={i === 0}
                 className="flex h-5 w-6 items-center justify-center text-muted disabled:opacity-20"
-                aria-label="Su"
+                aria-label="Move up"
               >
                 <Icon.chevronUp size={16} />
               </button>
@@ -579,16 +658,24 @@ function MealStructureSheet({ open, onClose }: { open: boolean; onClose: () => v
                 onClick={() => move(s.id, 1)}
                 disabled={i === list.length - 1}
                 className="flex h-5 w-6 items-center justify-center text-muted disabled:opacity-20"
-                aria-label="Giù"
+                aria-label="Move down"
               >
                 <Icon.chevronDown size={16} />
               </button>
             </div>
-            <input
-              value={s.nome}
-              onChange={(e) => rename(s.id, e.target.value)}
-              className="min-h-[42px] flex-1 rounded-xl bg-transparent px-2 text-sm outline-none focus:bg-black/[0.04]"
-            />
+            <div className="min-w-0 flex-1">
+              <input
+                value={s.nome}
+                onChange={(e) => rename(s.id, e.target.value)}
+                aria-label="Meal name"
+                className="min-h-[38px] w-full rounded-xl bg-transparent px-2 text-sm outline-none focus:bg-black/[0.04]"
+              />
+              {s.items && s.items.length > 0 && (
+                <div className="truncate px-2 pb-1 font-mono text-[11px] text-muted tabular">
+                  {s.items.length} {s.items.length === 1 ? 'food' : 'foods'} · {slotKcal(s.items)} kcal
+                </div>
+              )}
+            </div>
             <button
               onClick={() => list.length > 1 && remove(s.id)}
               disabled={list.length <= 1}
@@ -603,6 +690,24 @@ function MealStructureSheet({ open, onClose }: { open: boolean; onClose: () => v
       <Button variant="soft" className="mt-3 w-full" onClick={add}>
         <Icon.plus size={16} /> Add a meal
       </Button>
+
+      <div className="mt-5 border-t border-black/[0.06] pt-4">
+        <div className="mb-1 text-[11px] font-medium uppercase tracking-[0.16em] text-muted">Preset menu</div>
+        <p className="mb-3 text-sm leading-relaxed text-muted">
+          {hasMenu
+            ? `Every new day starts with these meals · ${slotKcal(list.flatMap((x) => x.items ?? []))} kcal in total.`
+            : 'Import a menu and every new day starts already filled in: you just tick what you eat.'}
+        </p>
+        {msg && <p className="mb-3 rounded-2xl bg-verde/10 px-3 py-2 text-sm text-verde">{msg}</p>}
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="soft" onClick={() => setImporting(true)}>
+            Import menu
+          </Button>
+          <Button variant="ghost" onClick={clearMenu} disabled={!hasMenu}>
+            Remove menu
+          </Button>
+        </div>
+      </div>
     </Sheet>
   )
 }

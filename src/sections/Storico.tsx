@@ -5,6 +5,7 @@ import { fmtSteps, fmtWater } from '../lib/goals'
 import { dayRating, periodStats, weeksForMonth, type DaySummary } from '../lib/history'
 import { Icon } from '../components/brand'
 import { Card, CardTitle, NavArrows } from '../components/ui'
+import ProgramCard from '../components/ProgramCard'
 
 const MESI = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -68,6 +69,8 @@ export default function Storico() {
 
   return (
     <div className="space-y-4 pb-4">
+      <ProgramCard />
+
       <Card>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-display text-base tracking-wide">
