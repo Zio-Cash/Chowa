@@ -80,3 +80,66 @@ export function resizeImage(file: File, max = 720, quality = 0.82): Promise<stri
     img.src = url
   })
 }
+
+// ===== Foto dei checkpoint: 4 pose per check, anche queste solo su questo dispositivo =====
+
+const CDB = 'chowa-check-photos'
+
+export type PhotoPose = 'front' | 'back' | 'left' | 'right'
+export const POSES: { key: PhotoPose; label: string }[] = [
+  { key: 'front', label: 'Front' },
+  { key: 'back', label: 'Back' },
+  { key: 'left', label: 'Left side' },
+  { key: 'right', label: 'Right side' },
+]
+
+export interface CheckPhoto {
+  id: string // `${date}:${pose}`
+  date: string
+  pose: PhotoPose
+  dataUrl: string
+}
+
+function openChecks(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(CDB, 1)
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' })
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+export async function saveCheckPhoto(date: string, pose: PhotoPose, dataUrl: string): Promise<void> {
+  const db = await openChecks()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.objectStore(STORE).put({ id: `${date}:${pose}`, date, pose, dataUrl } satisfies CheckPhoto)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+  db.close()
+}
+
+export async function listCheckPhotos(): Promise<CheckPhoto[]> {
+  const db = await openChecks()
+  const out = await new Promise<CheckPhoto[]>((resolve, reject) => {
+    const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll()
+    req.onsuccess = () => resolve((req.result as CheckPhoto[]) ?? [])
+    req.onerror = () => reject(req.error)
+  })
+  db.close()
+  return out
+}
+
+export async function deleteCheckPhoto(date: string, pose: PhotoPose): Promise<void> {
+  const db = await openChecks()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.objectStore(STORE).delete(`${date}:${pose}`)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+  db.close()
+}

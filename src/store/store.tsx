@@ -270,6 +270,7 @@ interface StoreCtx {
   /** Menu preimpostato: crea gli alimenti mancanti, riempie i pasti tipo, salva i pasti e (se c'è) il target. */
   importMenu: (m: MenuImport, applyTo?: string) => void
   setProgram: (p: Program | undefined) => void
+  setCheckValues: (date: string, values: Record<string, number>) => void
   copyDay: (fromDate: string, toDate: string) => void
   // peso
   setWeight: (date: string, kg: number) => void
@@ -708,6 +709,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  // Metriche di un check: sostituisce i valori di quella data (gli zeri/vuoti si tolgono).
+  const setCheckValues = useCallback((date: string, values: Record<string, number>) => {
+    setState((s) => {
+      const clean: Record<string, number> = {}
+      for (const [k, v] of Object.entries(values)) if (Number.isFinite(v) && v > 0) clean[k] = v
+      const checkLog = { ...(s.settings.checkLog ?? {}) }
+      if (Object.keys(clean).length) checkLog[date] = clean
+      else delete checkLog[date]
+      return { ...s, settings: { ...s.settings, checkLog } }
+    })
+  }, [])
+
   const updateMealDefault = useCallback((fn: (list: AppState['mealDefault']) => AppState['mealDefault']) => {
     setState((s) => ({ ...s, mealDefault: fn(s.mealDefault) }))
   }, [])
@@ -1079,6 +1092,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateMealDefault,
       importMenu,
       setProgram,
+      setCheckValues,
       copyDay,
       setWeight,
       updateExecutionPlan,
@@ -1138,6 +1152,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateMealDefault,
       importMenu,
       setProgram,
+      setCheckValues,
       copyDay,
       setWeight,
       updateExecutionPlan,

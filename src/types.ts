@@ -45,6 +45,11 @@ export interface Settings {
   adattivoIl?: string
   /** Percorso a check periodici (es. 12 settimane, check ogni 2). */
   programma?: Program
+  /**
+   * Metriche dei check: data del check → id metrica → valore. Sta fuori dal
+   * percorso così togliere o modificare il percorso non cancella le misure.
+   */
+  checkLog?: Record<string, Record<string, number>>
 }
 
 export interface Program {
@@ -54,6 +59,17 @@ export interface Program {
   settimane: number
   /** un check ogni N settimane */
   ogni: number
+  /** metriche da rilevare a ogni check (se assente: quelle di default) */
+  metriche?: CheckMetric[]
+}
+
+export type MetricGroup = 'circ' | 'forza' | 'resistenza'
+export type MetricUnit = 'cm' | 'kg' | 'reps' | 's' | 'min' | 'm' | '%' | 'bpm' | 'km' | 'km/h' | 'kcal' | 'spm' | '/10'
+export interface CheckMetric {
+  id: string
+  nome: string
+  gruppo: MetricGroup
+  unita: MetricUnit
 }
 
 // ===== Alimenti =====
